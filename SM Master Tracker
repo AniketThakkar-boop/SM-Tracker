@@ -1,0 +1,477 @@
+
+
+import React, { useMemo, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Badge } from "@/components/ui/badge";
+import { Progress } from "@/components/ui/progress";
+import { Separator } from "@/components/ui/separator";
+import { motion } from "framer-motion";
+import { Users, Calculator, AlertTriangle, TrendingUp, Plus, Trash2, Target, Clock3 } from "lucide-react";
+
+const FIB = [1, 2, 3, 5, 8];
+
+const defaultMembers = [
+  { id: crypto.randomUUID(), name: "Dev 1", role: "Dev", allocation: 100, ptoDays: 0, meetingsHrsPerDay: 1.5, supportHrsPerDay: 0.5, extraHours: 0 },
+  { id: crypto.randomUUID(), name: "Dev 2", role: "Dev", allocation: 100, ptoDays: 0, meetingsHrsPerDay: 1.5, supportHrsPerDay: 0.5, extraHours: 0 },
+  { id: crypto.randomUUID(), name: "QA 1", role: "QA", allocation: 100, ptoDays: 0, meetingsHrsPerDay: 1.25, supportHrsPerDay: 0.5, extraHours: 0 },
+];
+
+function toNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function effortSP(hours) {
+  if (hours <= 0) return 0;
+  if (hours <= 8) return 1;
+  if (hours <= 16) return 2;
+  if (hours <= 24) return 3;
+  if (hours <= 40) return 5;
+  if (hours <= 64) return 8;
+  return 13;
+}
+
+function complexityFactor(level) {
+  if (level === "Low") return 0.5;
+  if (level === "Medium") return 0.75;
+  return 1.0;
+}
+
+function nearestFib(raw) {
+  if (raw <= 1) return 1;
+  let best = FIB[0];
+  let bestDistance = Math.abs(raw - FIB[0]);
+  for (const n of FIB) {
+    const dist = Math.abs(raw - n);
+    if (dist < bestDistance) {
+      best = n;
+      bestDistance = dist;
+    }
+    if (dist === bestDistance && n > best) {
+      best = n; // round up on exact tie
+    }
+  }
+  if (raw > 8) return 13;
+  return best;
+}
+
+function format(n, digits = 1) {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
+}
+
+function MemberRow({ member, onChange, onDelete }) {
+  return (
+    <div className="grid grid-cols-1 gap-2 rounded-2xl border p-3 md:grid-cols-8">
+      <Input value={member.name} onChange={(e) => onChange({ ...member, name: e.target.value })} placeholder="Name" className="md:col-span-2" />
+      <Select value={member.role} onValueChange={(value) => onChange({ ...member, role: value })}>
+        <SelectTrigger><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="Dev">Dev</SelectItem>
+          <SelectItem value="QA">QA</SelectItem>
+          <SelectItem value="BSA">BSA</SelectItem>
+          <SelectItem value="PO/SM">PO/SM</SelectItem>
+          <SelectItem value="Shared">Shared</SelectItem>
+        </SelectContent>
+      </Select>
+      <Input type="number" value={member.allocation} onChange={(e) => onChange({ ...member, allocation: e.target.value })} placeholder="Allocation %" />
+      <Input type="number" value={member.ptoDays} onChange={(e) => onChange({ ...member, ptoDays: e.target.value })} placeholder="PTO days" />
+      <Input type="number" step="0.25" value={member.meetingsHrsPerDay} onChange={(e) => onChange({ ...member, meetingsHrsPerDay: e.target.value })} placeholder="Meeting hrs/day" />
+      <Input type="number" step="0.25" value={member.supportHrsPerDay} onChange={(e) => onChange({ ...member, supportHrsPerDay: e.target.value })} placeholder="Support hrs/day" />
+      <div className="flex items-center gap-2">
+        <Input type="number" step="0.5" value={member.extraHours} onChange={(e) => onChange({ ...member, extraHours: e.target.value })} placeholder="Extra hours" />
+        <Button variant="outline" size="icon" onClick={onDelete}>
+          <Trash2 className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function SummaryCard({ title, value, subtitle, icon: Icon, tone = "default" }) {
+  const toneStyles = {
+    default: "bg-slate-50 text-slate-900",
+    green: "bg-emerald-50 text-emerald-900",
+    blue: "bg-blue-50 text-blue-900",
+    amber: "bg-amber-50 text-amber-900",
+  };
+  return (
+    <Card className={`rounded-2xl shadow-sm ${toneStyles[tone]}`}>
+      <CardContent className="p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm opacity-80">{title}</p>
+            <p className="text-3xl font-semibold">{value}</p>
+            <p className="mt-1 text-sm opacity-70">{subtitle}</p>
+          </div>
+          <div className="rounded-2xl bg-white/70 p-3">
+            <Icon className="h-5 w-5" />
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function ScrumCapacityTracker() {
+  const [members, setMembers] = useState(defaultMembers);
+  const [settings, setSettings] = useState({
+    sprintDays: 10,
+    hoursPerDay: 8,
+    focusFactor: 0.75,
+    bufferPct: 15,
+    holidays: 0,
+    avgVelocityDev: 27,
+    avgVelocityQA: 13,
+    plannedDev: 24,
+    plannedQA: 10,
+  });
+
+  const [storyHours, setStoryHours] = useState(16);
+  const [complexity, setComplexity] = useState("Medium");
+
+  const computed = useMemo(() => {
+    const sprintDays = toNumber(settings.sprintDays);
+    const hoursPerDay = toNumber(settings.hoursPerDay);
+    const focusFactor = toNumber(settings.focusFactor);
+    const bufferPct = toNumber(settings.bufferPct) / 100;
+    const holidays = toNumber(settings.holidays);
+
+    const byMember = members.map((m) => {
+      const allocation = toNumber(m.allocation) / 100;
+      const pto = toNumber(m.ptoDays);
+      const meetings = toNumber(m.meetingsHrsPerDay);
+      const support = toNumber(m.supportHrsPerDay);
+      const extra = toNumber(m.extraHours);
+      const workableDays = Math.max(sprintDays - holidays - pto, 0);
+      const grossHours = workableDays * hoursPerDay * allocation;
+      const nonDeliveryHours = workableDays * (meetings + support) + extra;
+      const netHoursBeforeFocus = Math.max(grossHours - nonDeliveryHours, 0);
+      const netFocusHours = netHoursBeforeFocus * focusFactor;
+      const rawPoints = netFocusHours / 8;
+      const bufferedPoints = rawPoints * (1 - bufferPct);
+      return {
+        ...m,
+        workableDays,
+        grossHours,
+        nonDeliveryHours,
+        netFocusHours,
+        rawPoints,
+        bufferedPoints,
+      };
+    });
+
+    const sumRole = (role) => byMember.filter((m) => m.role === role).reduce((acc, m) => acc + m.bufferedPoints, 0);
+    const sumHoursRole = (role) => byMember.filter((m) => m.role === role).reduce((acc, m) => acc + m.netFocusHours, 0);
+
+    const totalPoints = byMember.reduce((acc, m) => acc + m.bufferedPoints, 0);
+    const devPoints = sumRole("Dev");
+    const qaPoints = sumRole("QA");
+    const sharedPoints = byMember.filter((m) => !["Dev", "QA"].includes(m.role)).reduce((acc, m) => acc + m.bufferedPoints, 0);
+
+    const recommendedDev = Math.min(devPoints, toNumber(settings.avgVelocityDev) || devPoints);
+    const recommendedQA = Math.min(qaPoints, toNumber(settings.avgVelocityQA) || qaPoints);
+
+    return {
+      byMember,
+      totalPoints,
+      devPoints,
+      qaPoints,
+      sharedPoints,
+      totalHours: byMember.reduce((acc, m) => acc + m.netFocusHours, 0),
+      devHours: sumHoursRole("Dev"),
+      qaHours: sumHoursRole("QA"),
+      recommendedDev,
+      recommendedQA,
+      plannedDev: toNumber(settings.plannedDev),
+      plannedQA: toNumber(settings.plannedQA),
+    };
+  }, [members, settings]);
+
+  const storyCalc = useMemo(() => {
+    const eSP = effortSP(toNumber(storyHours));
+    const factor = complexityFactor(complexity);
+    const raw = eSP * factor;
+    const rounded = nearestFib(raw);
+    const needsSplit = toNumber(storyHours) > 64 || rounded > 8;
+    return { eSP, factor, raw, rounded, needsSplit };
+  }, [storyHours, complexity]);
+
+  const updateMember = (id, next) => setMembers((prev) => prev.map((m) => (m.id === id ? next : m)));
+  const addMember = () => setMembers((prev) => [...prev, { id: crypto.randomUUID(), name: "", role: "Dev", allocation: 100, ptoDays: 0, meetingsHrsPerDay: 1.5, supportHrsPerDay: 0.5, extraHours: 0 }]);
+
+  const overDev = computed.plannedDev > computed.recommendedDev;
+  const overQA = computed.plannedQA > computed.recommendedQA;
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-slate-100 p-4 md:p-8">
+      <div className="mx-auto max-w-7xl space-y-6">
+        <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="grid gap-4 lg:grid-cols-[1.4fr_0.9fr]">
+          <Card className="rounded-[28px] shadow-sm">
+            <CardHeader>
+              <div className="flex items-center gap-3">
+                <div className="rounded-2xl bg-slate-900 p-3 text-white">
+                  <Users className="h-5 w-5" />
+                </div>
+                <div>
+                  <CardTitle className="text-2xl">Scrum Capacity Tracker</CardTitle>
+                  <CardDescription>
+                    Estimate sprint capacity using team availability, PTO, focus time, buffer, velocity guardrails, and a Fibonacci-based story point helper.
+                  </CardDescription>
+                </div>
+              </div>
+            </CardHeader>
+          </Card>
+          <Card className="rounded-[28px] shadow-sm">
+            <CardHeader>
+              <CardTitle className="text-lg">How this prototype calculates</CardTitle>
+              <CardDescription>
+                Capacity points = ((available hours - meetings - support - extra work) × focus factor × (1 - buffer)) ÷ 8.
+                Recommended commitment is capped by historical velocity if you provide one.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </motion.div>
+
+        <Tabs defaultValue="capacity" className="space-y-6">
+          <TabsList className="grid w-full grid-cols-2 rounded-2xl">
+            <TabsTrigger value="capacity">Capacity Planner</TabsTrigger>
+            <TabsTrigger value="story">Story Point Helper</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="capacity" className="space-y-6">
+            <div className="grid gap-6 xl:grid-cols-[0.95fr_1.35fr]">
+              <Card className="rounded-[28px] shadow-sm">
+                <CardHeader>
+                  <CardTitle className="text-xl">Sprint Settings</CardTitle>
+                  <CardDescription>Use these knobs to match your team’s operating reality.</CardDescription>
+                </CardHeader>
+                <CardContent className="grid grid-cols-2 gap-4">
+                  {[
+                    ["Sprint days", "sprintDays"],
+                    ["Hours / day", "hoursPerDay"],
+                    ["Focus factor (0–1)", "focusFactor"],
+                    ["Buffer %", "bufferPct"],
+                    ["Company holidays", "holidays"],
+                    ["Avg Dev velocity", "avgVelocityDev"],
+                    ["Avg QA velocity", "avgVelocityQA"],
+                    ["Planned Dev points", "plannedDev"],
+                    ["Planned QA points", "plannedQA"],
+                  ].map(([label, key]) => (
+                    <div key={key} className="space-y-2">
+                      <Label>{label}</Label>
+                      <Input
+                        type="number"
+                        step={key === "focusFactor" ? "0.05" : "1"}
+                        value={settings[key]}
+                        onChange={(e) => setSettings((s) => ({ ...s, [key]: e.target.value }))}
+                      />
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+
+              <div className="space-y-6">
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  <SummaryCard title="Recommended Dev Capacity" value={`${format(computed.recommendedDev)} pts`} subtitle={`${format(computed.devHours)} focus hrs`} icon={TrendingUp} tone="blue" />
+                  <SummaryCard title="Recommended QA Capacity" value={`${format(computed.recommendedQA)} pts`} subtitle={`${format(computed.qaHours)} focus hrs`} icon={Target} tone="green" />
+                  <SummaryCard title="Shared / Other Capacity" value={`${format(computed.sharedPoints)} pts`} subtitle="BSA / PO / Shared roles" icon={Users} tone="amber" />
+                  <SummaryCard title="Total Buffered Capacity" value={`${format(computed.totalPoints)} pts`} subtitle={`${format(computed.totalHours)} total focus hrs`} icon={Clock3} />
+                </div>
+
+                <Card className="rounded-[28px] shadow-sm">
+                  <CardHeader>
+                    <CardTitle className="text-xl">Commitment Guardrails</CardTitle>
+                    <CardDescription>Helps you see whether planned load exceeds the recommended commitment.</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-5">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span>Dev planned vs recommended</span>
+                        <span>{format(computed.plannedDev)} / {format(computed.recommendedDev)} pts</span>
+                      </div>
+                      <Progress value={Math.min((computed.plannedDev / Math.max(computed.recommendedDev, 1)) * 100, 100)} />
+                      {overDev ? (
+                        <div className="flex items-center gap-2 text-sm text-amber-700"><AlertTriangle className="h-4 w-4" /> Dev plan exceeds recommended capacity.</div>
+                      ) : (
+                        <div className="text-sm text-emerald-700">Dev plan is within the recommended range.</div>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-sm">
+                        <span>QA planned vs recommended</span>
+                        <span>{format(computed.plannedQA)} / {format(computed.recommendedQA)} pts</span>
+                      </div>
+                      <Progress value={Math.min((computed.plannedQA / Math.max(computed.recommendedQA, 1)) * 100, 100)} />
+                      {overQA ? (
+                        <div className="flex items-center gap-2 text-sm text-amber-700"><AlertTriangle className="h-4 w-4" /> QA plan exceeds recommended capacity.</div>
+                      ) : (
+                        <div className="text-sm text-emerald-700">QA plan is within the recommended range.</div>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+
+            <Card className="rounded-[28px] shadow-sm">
+              <CardHeader>
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div>
+                    <CardTitle className="text-xl">Team Capacity Inputs</CardTitle>
+                    <CardDescription>Add each team member and account for PTO, meetings, support, and extra non-sprint work.</CardDescription>
+                  </div>
+                  <Button className="rounded-2xl" onClick={addMember}><Plus className="mr-2 h-4 w-4" />Add member</Button>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {/* Column Headers */}
+                <div className="hidden md:grid md:grid-cols-8 gap-2 px-3 text-sm font-medium text-slate-500">
+                  <div className="md:col-span-2">Name</div>
+                  <div>Role</div>
+                  <div>Allocation %</div>
+                  <div>PTO Days</div>
+                  <div>Meeting hrs/day</div>
+                  <div>Support hrs/day</div>
+                  <div>Extra hrs</div>
+                </div>
+                {members.map((member) => (
+                  <MemberRow
+                    key={member.id}
+                    member={member}
+                    onChange={(next) => updateMember(member.id, next)}
+                    onDelete={() => setMembers((prev) => prev.filter((m) => m.id !== member.id))}
+                  />
+                ))}
+              </CardContent>
+            </Card>
+
+            <Card className="rounded-[28px] shadow-sm">
+              <CardHeader>
+                <CardTitle className="text-xl">Calculated Member Breakdown</CardTitle>
+                <CardDescription>Buffered points already include your focus factor and sprint buffer.</CardDescription>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                <table className="w-full min-w-[900px] text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-slate-500">
+                      <th className="pb-3">Member</th>
+                      <th className="pb-3">Role</th>
+                      <th className="pb-3">Workable Days</th>
+                      <th className="pb-3">Gross Hrs</th>
+                      <th className="pb-3">Non-Delivery Hrs</th>
+                      <th className="pb-3">Focus Hrs</th>
+                      <th className="pb-3">Raw Pts</th>
+                      <th className="pb-3">Buffered Pts</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {computed.byMember.map((m) => (
+                      <tr key={m.id} className="border-b last:border-0">
+                        <td className="py-3 font-medium">{m.name || "—"}</td>
+                        <td className="py-3"><Badge variant="secondary" className="rounded-xl">{m.role}</Badge></td>
+                        <td className="py-3">{format(m.workableDays)}</td>
+                        <td className="py-3">{format(m.grossHours)}</td>
+                        <td className="py-3">{format(m.nonDeliveryHours)}</td>
+                        <td className="py-3">{format(m.netFocusHours)}</td>
+                        <td className="py-3">{format(m.rawPoints)}</td>
+                        <td className="py-3 font-semibold">{format(m.bufferedPoints)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="story" className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
+              <Card className="rounded-[28px] shadow-sm">
+                <CardHeader>
+                  <div className="flex items-center gap-3">
+                    <div className="rounded-2xl bg-slate-900 p-3 text-white"><Calculator className="h-5 w-5" /></div>
+                    <div>
+                      <CardTitle className="text-xl">Fibonacci Story Point Helper</CardTitle>
+                      <CardDescription>Uses effort buckets + complexity factor and rounds to the nearest Fibonacci value.</CardDescription>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="space-y-2">
+                    <Label>Estimated effort (hours)</Label>
+                    <Input type="number" value={storyHours} onChange={(e) => setStoryHours(e.target.value)} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Complexity</Label>
+                    <Select value={complexity} onValueChange={setComplexity}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Low">Low (0.5)</SelectItem>
+                        <SelectItem value="Medium">Medium (0.75)</SelectItem>
+                        <SelectItem value="High">High (1.0)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Separator />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-sm text-slate-500">Effort SP</p>
+                      <p className="text-2xl font-semibold">{storyCalc.eSP}</p>
+                    </div>
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-sm text-slate-500">Complexity Factor</p>
+                      <p className="text-2xl font-semibold">{storyCalc.factor}</p>
+                    </div>
+                    <div className="rounded-2xl bg-slate-50 p-4">
+                      <p className="text-sm text-slate-500">Raw Score</p>
+                      <p className="text-2xl font-semibold">{format(storyCalc.raw, 2)}</p>
+                    </div>
+                    <div className="rounded-2xl bg-slate-900 p-4 text-white">
+                      <p className="text-sm text-slate-300">Suggested Story Points</p>
+                      <p className="text-2xl font-semibold">{storyCalc.rounded} SP</p>
+                    </div>
+                  </div>
+                  {storyCalc.needsSplit && (
+                    <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-amber-800">
+                      <AlertTriangle className="mt-0.5 h-4 w-4" />
+                      <div className="text-sm">This item appears too large for a sprint-ready story. Split it into smaller, independently testable stories before commitment.</div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="rounded-[28px] shadow-sm">
+                <CardHeader>
+                  <CardTitle className="text-xl">Reference Rules Used in This Prototype</CardTitle>
+                  <CardDescription>These are editable assumptions you can align with your pod’s working agreement.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4 text-sm leading-6 text-slate-700">
+                  <div className="rounded-2xl bg-slate-50 p-4">
+                    <p className="font-medium text-slate-900">Effort Mapping</p>
+                    <p>1–8 hrs = 1 SP, 9–16 hrs = 2 SP, 17–24 hrs = 3 SP, 25–40 hrs = 5 SP, 41–64 hrs = 8 SP.</p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 p-4">
+                    <p className="font-medium text-slate-900">Complexity Factors</p>
+                    <p>Low = 0.5, Medium = 0.75, High = 1.0.</p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 p-4">
+                    <p className="font-medium text-slate-900">Rounding</p>
+                    <p>Round to the nearest Fibonacci point (1, 2, 3, 5, 8). If a raw score lands exactly in the middle, round up.</p>
+                  </div>
+                  <div className="rounded-2xl bg-slate-50 p-4">
+                    <p className="font-medium text-slate-900">Capacity Planning</p>
+                    <p>Use known PTO, meeting load, support work, and a sprint buffer to protect the team from overcommitting. Use historical velocity as the final cap where available.</p>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
+  );
+}
